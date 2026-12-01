@@ -23,7 +23,6 @@
 
 #include <chrono>
 #include <cstdlib>
-#include <cstring>
 #include <numeric>
 #include <unistd.h>
 
@@ -111,14 +110,20 @@ void TransferExecutorBase::ParseExecutorEnvIntoInitParams(InitParams& params) {
         params.auto_connect = true;
         LOG(INFO) << "AutoConnect enabled by capability probe";
     }
-    char* buffer_pool = std::getenv("ASCEND_BUFFER_POOL");
-    if (buffer_pool && std::strcmp(buffer_pool, "0:0") != 0) {
-        params.use_buffer_pool = true;
+    const char* pool = nullptr;
+    if (globalConfig().ascend_store_te_init) {
+        pool = std::getenv("ASCEND_STORE_BUFFER_POOL");
+    }
+    if (pool == nullptr) {
+        pool = std::getenv("ASCEND_BUFFER_POOL");
+    }
+    if (pool != nullptr) {
+        params.buffer_pool = pool;
     }
 }
 
 int TransferExecutorBase::initEngines() {
-    if (params_.use_buffer_pool && params_.use_async_transfer) {
+    if (getUseBufferPool() && params_.use_async_transfer) {
         LOG(ERROR) << "Buffer pool mode does not support async transfer.";
         return -1;
     }
@@ -178,17 +183,9 @@ int TransferExecutorBase::initEngines() {
     options[kAutoConnect] = params_.auto_connect ? kEnabled : kDisabled;
     LOG(INFO) << "Set AutoConnect to: " << (params_.auto_connect ? "1" : "0");
 
-    options["adxl.BufferPool"] = "0:0";
-    char* buffer_pool = std::getenv("ASCEND_BUFFER_POOL");
-    if (buffer_pool) {
-        options["adxl.BufferPool"] = buffer_pool;
-        if (std::strcmp(buffer_pool, "0:0") != 0) {
-            LOG(INFO) << "Set adxl.BufferPool to:" << buffer_pool;
-            if (params_.use_async_transfer) {
-                LOG(ERROR) << "Buffer pool mode do not support async transfer.";
-                return -1;
-            }
-        }
+    options["adxl.BufferPool"] = params_.buffer_pool.c_str();
+    if (getUseBufferPool()) {
+        LOG(INFO) << "Set adxl.BufferPool to:" << params_.buffer_pool;
     }
 
     if (params_.use_fabric_mem) {
